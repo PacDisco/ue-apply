@@ -70,6 +70,16 @@ t('trip: schedule falls back to the global record; closed by date / capacity', (
   assert.equal(buildTrip({ ...row }, { properties: { school_collecting_payments: 'true' } }, null).schoolCollecting, true);
   assert.deepEqual(splitProgramName('Kambala School - New Zealand STEM 2027'), { school: 'Kambala School', destination: 'New Zealand STEM 2027' });
 });
+t('trip: a dashboard schedule wins over HubSpot (deposit = its payment 1); HubSpot is the fallback', () => {
+  const row = { slug: 's', program_id: '1', open: true, deposit: '500' };
+  const hs = { properties: { unearthed_program: 'Wakatipu High School - Nepal 2028', payment_amount_1: '1750', payment_amount_2: '1281.25' } };
+  const dash = [{ date: '2027-02-01', amount: 2000 }, { date: '2027-04-01', amount: 3000 }, { date: '2027-06-01', amount: 3000 }];
+  const tr = buildTrip(row, hs, null, { dashboardSchedule: dash });
+  assert.equal(tr.deposit, 2000, 'payment 1, not the link override or HubSpot'); assert.equal(tr.total, 8000); assert.equal(tr.scheduleSource, 'dashboard');
+  const fb = buildTrip(row, hs, null, { dashboardSchedule: null });
+  assert.equal(fb.deposit, 500); assert.equal(fb.total, 3031.25); assert.equal(fb.scheduleSource, 'hubspot');
+  assert.equal(buildTrip({ ...row, deposit: null }, hs, null, { dashboardSchedule: [] }).deposit, 1750, 'an empty dashboard schedule falls back too');
+});
 t('deal name + contacts', () => {
   assert.equal(dealName({ answers: { name: { first: 'Ruby Isla', last: 'Thornburgh' } } }, { destination: 'Nepal 2028' }), 'Ruby Isla Thornburgh — Nepal 2028');
   assert.deepEqual(splitName('Mere Te Rua'), { first: 'Mere Te', last: 'Rua' });

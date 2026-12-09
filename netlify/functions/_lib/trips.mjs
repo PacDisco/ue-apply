@@ -3,8 +3,13 @@
 // (ue_apply_trips, edited on the dashboard's Trips tab).
 //
 // The trip decides everything the applicant doesn't choose: which program they
-// join, the school, the deal name, the deposit (payment_amount_1 — the same
-// schedule the Unearthed portal charges from) and the currency.
+// join, the school, the deal name, the deposit and the currency.
+//
+// Payment schedule: the one set on the dashboard (ue_trip_schedules, per
+// program — row 1 is the deposit) wins. The dashboard also copies it to the
+// program record in HubSpot, which the portals charge from. Programs without a
+// dashboard schedule fall back to HubSpot's payment_amount_N (then the global
+// defaults record), exactly as before.
 
 import { q } from "./db.mjs";
 import * as HS from "./hubspot.mjs";
@@ -33,17 +38,27 @@ export function splitProgramName(name) {
  * Unset schedule rows / currency fall back to the global record, exactly like
  * the Unearthed portal's payment schedule.
  */
-export function buildTrip(row, program, global, { paidCount = 0, today = new Date().toISOString().slice(0, 10) } = {}) {
+export function buildTrip(row, program, global, { paidCount = 0, today = new Date().toISOString().slice(0, 10), dashboardSchedule = null } = {}) {
   const p = program?.properties || {};
   const g = global?.properties || {};
+  const fromDashboard = Array.isArray(dashboardSchedule) && dashboardSchedule.some((r) => money(r?.amount) != null);
   const schedule = [];
-  for (const k of SCHEDULE) {
-    const v = money(p[k]) ?? money(g[k]);
-    if (v != null) schedule.push(v);
+  if (fromDashboard) {
+    for (const r of dashboardSchedule) { const v = money(r?.amount); if (v != null) schedule.push(v); }
+  } else {
+    for (const k of SCHEDULE) {
+      const v = money(p[k]) ?? money(g[k]);
+      if (v != null) schedule.push(v);
+    }
   }
   const name = row.program_name || p.unearthed_program || "";
   const parts = splitProgramName(name);
-  const deposit = money(row.deposit) ?? (money(p.payment_amount_1) ?? money(g.payment_amount_1));
+  // A dashboard schedule's first payment is the deposit (the dashboard clears
+  // any per-link override when a schedule is saved). Otherwise: the link's
+  // override, then HubSpot's payment_amount_1, then the global record.
+  const deposit = fromDashboard
+    ? schedule[0]
+    : money(row.deposit) ?? (money(p.payment_amount_1) ?? money(g.payment_amount_1));
   const currency = String(row.currency || p.program_currency || g.program_currency || "NZD").trim().toUpperCase();
   const total = schedule.length ? Math.round(schedule.reduce((a, b) => a + b, 0) * 100) / 100 : null;
   let closedReason = null;
@@ -59,6 +74,7 @@ export function buildTrip(row, program, global, { paidCount = 0, today = new Dat
     currency,
     deposit,
     total,
+    scheduleSource: fromDashboard ? "dashboard" : "hubspot",
     schoolCollecting: truthy(p.school_collecting_payments),
     open: !closedReason,
     closedReason,
@@ -72,15 +88,31 @@ export async function tripBySlug(slug, { fresh = false } = {}) {
   if (!fresh && hit && Date.now() - hit.at < TTL) return hit.trip;
   const [row] = await q(`SELECT * FROM ue_apply_trips WHERE slug = $1`, [s]);
   if (!row) return null;
-  const [program, global, counts] = await Promise.all([
+  const [program, global, counts, dashboardSchedule] = await Promise.all([
     HS.getObject(PROGRAM_OBJECT, row.program_id, PROPS),
     HS.getObject(PROGRAM_OBJECT, GLOBAL_PROGRAM_ID, PROPS).catch(() => null),
     q(`SELECT count(*)::int AS n FROM ue_applications WHERE trip_slug = $1 AND status = 'paid'`, [s]),
+    scheduleFor(row.program_id),
   ]);
   if (!program) throw Object.assign(new Error(`The HubSpot program record for "${s}" wasn't found.`), { status: 503 });
-  const trip = buildTrip(row, program, global, { paidCount: counts[0]?.n || 0 });
+  const trip = buildTrip(row, program, global, { paidCount: counts[0]?.n || 0, dashboardSchedule });
   _cache.set(s, { at: Date.now(), trip });
   return trip;
+}
+
+/**
+ * The dashboard's schedule rows for a program, or null. Never fails the
+ * application: if the table isn't there yet (MIGRATION-ue-trip-schedules.sql
+ * not run) or the read errors, HubSpot's schedule is used.
+ */
+async function scheduleFor(programId) {
+  try {
+    const [r] = await q(`SELECT rows FROM ue_trip_schedules WHERE program_id = $1`, [String(programId)]);
+    return Array.isArray(r?.rows) ? r.rows : null;
+  } catch (e) {
+    if (!/ue_trip_schedules/.test(e.message || "")) console.error("[trips] schedule read failed, using HubSpot:", e.message);
+    return null;
+  }
 }
 
 /** What the applicant's browser may see. */
