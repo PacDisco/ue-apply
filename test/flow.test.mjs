@@ -161,7 +161,7 @@ await t('application: conditions apply; HubSpot contacts, deal, program links; J
   assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.app.step, 'waiver');
   assert.deepEqual(r.body.sync, { contact: true, parents: true, deal: true, program: true, jotform: true });
   const deal = [...H.deals.values()][0].properties;
-  assert.equal(deal.dealname, 'Ana Rua — Borneo 2027'); assert.equal(deal.pipeline, '836668844'); assert.equal(deal.dealstage, 'st-app'); assert.equal(deal.amount, '4500');
+  assert.equal(deal.dealname, 'Ana Rua — Borneo 2027'); assert.equal(deal.pipeline, '836668844'); assert.equal(deal.dealstage, 'st-app'); assert.equal(deal.amount, '4500'); assert.equal(deal.deal_currency_code, 'NZD');
   const mere = [...H.contacts.values()].find((c) => c.properties.email === 'mere@rua.nz');
   assert.equal(mere.properties.firstname, 'Mere'); assert.equal(mere.properties.lastname, 'Rua');
   assert.ok(H.assoc.some((a) => a.from === `contacts:${mere.id}` && a.to.startsWith('contacts:') && a.types?.[0]?.associationTypeId === 1), 'parent labelled Parent');

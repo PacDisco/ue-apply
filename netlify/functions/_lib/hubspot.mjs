@@ -89,7 +89,18 @@ export async function getDeal(id, properties = ["dealname", "pipeline", "dealsta
 }
 
 export async function createDeal(properties) {
-  const data = await hs(`/crm/v3/objects/deals`, { method: "POST", body: { properties } });
+  const post = (props) => hs(`/crm/v3/objects/deals`, { method: "POST", body: { properties: props } });
+  let data;
+  try {
+    data = await post(properties);
+  } catch (err) {
+    // HubSpot refuses a currency that isn't switched on in its settings. The
+    // deal matters more than its currency, so create it without one.
+    if (err.status !== 400 || !properties.deal_currency_code) throw err;
+    const { deal_currency_code: currency, ...rest } = properties;
+    data = await post(rest);
+    console.warn(`[hubspot] deal ${data.id} created without its currency: is ${currency} switched on in HubSpot → Settings → Currencies? (${err.message})`);
+  }
   return String(data.id);
 }
 

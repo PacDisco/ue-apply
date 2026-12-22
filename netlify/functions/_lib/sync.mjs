@@ -167,7 +167,9 @@ export async function syncApplication(app, { schema, trip, only = null, waiverSi
           dealname: dealName(app, trip),
           pipeline: UE_PIPELINE,
           ...(stage ? { dealstage: stage } : {}),
-          ...(trip?.total ? { amount: String(trip.total) } : {}),
+          // Always with its currency: an amount on its own is stamped with
+          // HubSpot's company currency (USD), and the payment then doesn't match.
+          ...(trip?.total ? { amount: String(trip.total), ...(trip.currency ? { deal_currency_code: trip.currency } : {}) } : {}),
         });
         created = true;
       }
